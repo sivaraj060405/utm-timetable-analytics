@@ -132,23 +132,27 @@ export class TtmsTimetables {
       runs.push({ cell: g[0], first, last: prev });
     }
 
-    // 2. combined sections -> one class. Two runs in the same room, day and time
-    //    are one class when they share a lecturer or are the same course (same
-    //    code or, for cross-listed codes, the same course name).
+    // 2. combined sections -> one class. Two runs in the same room and day with
+    //    overlapping times are one class when they share a lecturer or are the
+    //    same course (same code or, for cross-listed codes, the same course name).
     const parent = runs.map((_, i) => i);
     const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
     const info = runs.map((r) => index.sections.get(`${r.cell.courseCode}-${r.cell.section}`));
     const courseKey = (i: number) => (index.courseNames.get(runs[i].cell.courseCode) ?? runs[i].cell.courseCode).toUpperCase();
-    const slotGroups = new Map<string, number[]>();
+    // Compare runs held in the same room on the same day whose times overlap.
+    const byRoomDay = new Map<string, number[]>();
     runs.forEach((r, i) => {
-      const key = [r.cell.day, r.first, r.last, r.cell.roomCode ?? `none-${i}`].join("|");
-      slotGroups.set(key, [...(slotGroups.get(key) ?? []), i]);
+      if (!r.cell.roomCode) return;
+      const key = `${r.cell.day}|${r.cell.roomCode}`;
+      byRoomDay.set(key, [...(byRoomDay.get(key) ?? []), i]);
     });
-    for (const members of slotGroups.values()) {
+    for (const members of byRoomDay.values()) {
       for (let x = 0; x < members.length; x++) {
         for (let y = x + 1; y < members.length; y++) {
           const i = members[x];
           const k = members[y];
+          const overlap = runs[i].first <= runs[k].last && runs[k].first <= runs[i].last;
+          if (!overlap) continue;
           const lecturersI = info[i]?.lecturers ?? [];
           const shareLecturer = lecturersI.length > 0 && (info[k]?.lecturers ?? []).some((l) => lecturersI.includes(l));
           if (shareLecturer || courseKey(i) === courseKey(k)) parent[find(k)] = find(i);
@@ -158,7 +162,10 @@ export class TtmsTimetables {
     const merged = new Map<number, { run: (typeof runs)[number]; sections: { code: string; section: string }[]; lecturers: string[] }>();
     runs.forEach((run, i) => {
       const root = find(i);
-      const m = merged.get(root) ?? { run: runs[root], sections: [], lecturers: [] };
+      const m = merged.get(root) ?? { run: { ...runs[root] }, sections: [], lecturers: [] };
+      // A combined class lasts from the earliest start to the latest end of its sections.
+      m.run.first = Math.min(m.run.first, run.first);
+      m.run.last = Math.max(m.run.last, run.last);
       m.sections.push({ code: run.cell.courseCode, section: run.cell.section });
       for (const l of info[i]?.lecturers ?? []) if (!m.lecturers.includes(l)) m.lecturers.push(l);
       merged.set(root, m);

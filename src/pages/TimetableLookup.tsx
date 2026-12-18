@@ -22,7 +22,8 @@ import { ClassCard, Icon, SkeletonSchedule } from "./TimetableDashboard";
 
 export type LookupMode = "lecturer" | "venue" | "student";
 
-export type LookupTarget = { mode: LookupMode; id?: string };
+/** semesterId: open on this semester (for example the one chosen on the Rooms tab). */
+export type LookupTarget = { mode: LookupMode; id?: string; semesterId?: string };
 
 type TimetableLookupProps = {
   initial?: LookupTarget;
@@ -46,7 +47,7 @@ export default function TimetableLookup({ initial, onBack, onNavigate, onLogout 
   const [day, setDay] = useState<Weekday>("monday");
   const [openClass, setOpenClass] = useState<TimetableClass | null>(null);
 
-  const { options: semesters, semesterId, setSemesterId } = useSemesterSelection(session);
+  const { options: semesters, semesterId, setSemesterId } = useSemesterSelection(session, initial?.semesterId ?? null);
   const people = usePeople(session, mode === "venue" ? null : mode);
   const rooms = useRoomData(session, mode === "venue" ? semesterId : null);
   const person = usePersonTimetable(session, mode !== "venue" ? selectedId : null, semesterId);

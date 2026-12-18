@@ -24,7 +24,7 @@ type RoomDashboardProps = {
   onNavigate: (screen: NavigationItem) => void;
   onLogout: () => void;
   /** UC10: opens the full weekly timetable of a venue. */
-  onOpenVenue?: (roomCode: string) => void;
+  onOpenVenue?: (roomCode: string, semesterId: string | null) => void;
 };
 
 // Stable empty lists keep memoised calculations from re-running every render.
@@ -964,7 +964,7 @@ export default function RoomDashboard({ onNavigate, onLogout, onOpenVenue }: Roo
               </div>
             )}
             {onOpenVenue && (
-              <SecondaryButton type="button" fullWidth className="venue-week-button" onClick={() => onOpenVenue(selectedRoom.id)}>
+              <SecondaryButton type="button" fullWidth className="venue-week-button" onClick={() => onOpenVenue(selectedRoom.id, semesterId)}>
                 View full weekly venue timetable
               </SecondaryButton>
             )}

@@ -149,10 +149,10 @@ export function useRoomData(session: AppSession, semesterId: string | null): Loa
 }
 
 /** Semester list plus the selected semester, shared by the three dashboards. */
-export function useSemesterSelection(session: AppSession) {
+export function useSemesterSelection(session: AppSession, initialId: string | null = null) {
   const semesters = useSemesters(session);
   const options = semesters.data ?? [];
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(initialId);
   const semesterId = chosen && options.some((o) => o.id === chosen) ? chosen : options.length ? defaultSemesterId(options) : null;
   const selected = options.find((o) => o.id === semesterId) ?? null;
   return { semesters, options, semesterId, selected, setSemesterId: setChosen, defaultId: options.length ? defaultSemesterId(options) : null };
@@ -176,7 +176,7 @@ export function usePersonTimetable(session: AppSession, userId: string | null, s
       entries: data.entries,
       person: data.person,
       title: data.person.fullName,
-      subtitle: `${data.person.role === "Student" ? "Student" : "Lecturer"} · ${data.person.utmId}`,
+      subtitle: `${data.person.role === "Student" ? "Student" : "Lecturer"}${data.person.utmId ? ` · ${data.person.utmId}` : ""}`,
     };
   });
 }

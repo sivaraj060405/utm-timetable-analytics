@@ -165,7 +165,9 @@ export default function App() {
       <RoomDashboard
         key={session.id}
         {...navigation}
-        onOpenVenue={(roomCode) => setLookup({ target: { mode: "venue", id: roomCode }, from: "rooms" })}
+        onOpenVenue={(roomCode, semesterId) =>
+          setLookup({ target: { mode: "venue", id: roomCode, ...(semesterId ? { semesterId } : {}) }, from: "rooms" })
+        }
       />
     );
   }
