@@ -18,7 +18,23 @@ export function metaRoutes(
   const router = Router();
 
   // GET /api/health: no sign-in needed. Confirms PostgreSQL is reachable and seeded.
-  router.get("/health", async (_req, res) => {
+  router.get("/health", async (req, res) => {
+    // GET /api/health?ttms=1 also checks that this server can reach the UTM TTMS web service.
+    if (req.query.ttms === "1") {
+      const started = Date.now();
+      try {
+        const url = new URL(config.ttms.baseUrl);
+        url.searchParams.set("entity", "sesisemester");
+        const r = await fetch(url, { signal: AbortSignal.timeout(10000) });
+        const text = await r.text();
+        let records = 0;
+        try { records = (JSON.parse(text.replace(/^\uFEFF/, "")) as unknown[]).length; } catch { records = -1; }
+        res.json({ data: { ttms: { reachable: r.ok && records > 0, httpStatus: r.status, records, ms: Date.now() - started } } });
+      } catch (err) {
+        res.json({ data: { ttms: { reachable: false, error: (err as Error).name, ms: Date.now() - started } } });
+      }
+      return;
+    }
     try {
       await init();
       const client = await db.ready();
