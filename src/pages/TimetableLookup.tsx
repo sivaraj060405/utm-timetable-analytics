@@ -179,7 +179,7 @@ export default function TimetableLookup({ initial, onBack, onNavigate, onLogout 
                   type="search"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  placeholder={mode === "venue" ? "e.g. BK2 or Makmal" : "e.g. Lim or STF1004"}
+                  placeholder={mode === "venue" ? "e.g. BK1 or Makmal" : mode === "student" ? "e.g. A16CS4016" : "e.g. Suhaimi"}
                 />
                 {query && (
                   <button type="button" onClick={() => setQuery("")}>

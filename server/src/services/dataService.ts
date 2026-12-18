@@ -76,7 +76,8 @@ export class DataService {
       const current = await this.currentTtmsTerm();
       const key = (t: Term) => `${t.academicSession}-${t.semester}`;
       if (user.role === "Admin") {
-        const list = all.slice(0, 6).map((s) => ({ ...s, isDefault: key(s) === key(current) }));
+        // The Academic Office may need older records (for example a student's past semesters): six sessions.
+        const list = all.slice(0, 12).map((s) => ({ ...s, isDefault: key(s) === key(current) }));
         return { data: list, meta: this.meta("ttms") };
       }
       const own =
