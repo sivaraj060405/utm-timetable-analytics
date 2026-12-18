@@ -50,7 +50,13 @@ export function semesterId(academicSession: string, semester: number) {
 }
 
 export function toSemesterOption(s: Semester): SemesterOption {
-  return { id: semesterId(s.academicSession, s.semester), session: s.academicSession, semester: s.semester, label: s.label };
+  return {
+    id: semesterId(s.academicSession, s.semester),
+    session: s.academicSession,
+    semester: s.semester,
+    label: s.label,
+    ...(s.isDefault ? { isDefault: true } : {}),
+  };
 }
 
 export function termFromSemesterId(id: string): { academicSession: string; semester: number } | null {

@@ -33,6 +33,8 @@ export interface Semester {
   label: string; // e.g. 2026/2027 - Semester 1
   startDate?: string;
   endDate?: string;
+  /** The term the client should open first (for TTMS accounts: the newest term with classes). */
+  isDefault?: boolean;
 }
 
 /** One weekly class period, joined across TIMETABLE_SLOT, COURSE_SECTION, COURSE, ROOM and USER. */

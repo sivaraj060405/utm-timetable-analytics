@@ -119,7 +119,7 @@ export default function LoginPage({
                   setErrors((current) => ({ ...current, identifier: undefined }));
               }}
               autoComplete="username"
-              placeholder="e.g. A24CS0001 or STF1001"
+              placeholder="Matric number or staff ID"
               error={errors.identifier}
               leadingIcon={<UserIcon />}
             />

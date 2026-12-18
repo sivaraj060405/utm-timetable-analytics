@@ -6,7 +6,7 @@ import { toProfile, type UserRepository, type UserRow } from "../repositories/us
 import { DUMMY_PASSWORD_HASH, verifyPassword } from "../security/password.js";
 import { generateToken, hashToken, newSessionId } from "../security/tokens.js";
 import type { LoginResult, Role, UserProfile } from "../types.js";
-import { TtmsError, type TtmsClient } from "./ttmsProxy.js";
+import { TtmsError, type TtmsAccount, type TtmsClient } from "./ttmsProxy.js";
 
 /** The role is never chosen by the user: it comes from the account (USER.role). */
 export interface LoginInput {
@@ -21,14 +21,18 @@ export interface AuthContext {
   expiresAt: string;
 }
 
-/** UTM matric numbers look like A24CS0001; staff IDs do not. Used only for new TTMS accounts. */
-const MATRIC_PATTERN = /^[A-Z]\d{2}[A-Z]{2}\d{4}$/i;
+/** TTMS account types: "Pelajar FSKSM" = student, "Pensyarah" = lecturer. Anything else is refused. */
+export function roleFromTtms(description: string): Role | null {
+  if (/pelajar/i.test(description)) return "Student";
+  if (/pensyarah/i.test(description)) return "Lecturer";
+  return null;
+}
 const INVALID_CREDENTIALS = "Invalid UTM ID or password.";
 
 /**
  * UC01 and UC09. In database mode credentials are checked against USER;
- * in ttms mode against the TTMS authentication entity, plus auth-admin.php
- * for the Administrator role. Both create a real USER_SESSION row.
+ * in ttms mode students and lecturers are checked by the TTMS authentication
+ * entity and the Administrator against USER. Both create a USER_SESSION row.
  */
 export class AuthService {
   /** TTMS session IDs stay in server memory only; they are never sent to the browser. */
@@ -81,36 +85,41 @@ export class AuthService {
     return user;
   }
 
+  /**
+   * DATA_SOURCE=ttms. Students and lecturers sign in with their UTM TTMS
+   * account; the role comes from the account type TTMS returns ("Pelajar ..."
+   * or "Pensyarah"), never from the user. The Academic Office Administrator
+   * keeps a local account in USER (role Admin) and is checked locally.
+   */
   private async loginWithTtms(input: LoginInput): Promise<UserRow> {
+    const existing = await this.users.findByUtmId(input.utmId);
+    if (existing?.role === "Admin") return this.loginWithDatabase(input);
     if (!this.ttms) throw new HttpError(503, "TTMS_UNAVAILABLE", "TTMS sign-in is not configured on this server.");
-    let result: Awaited<ReturnType<TtmsClient["authenticate"]>>;
+
+    let account: TtmsAccount | null;
     try {
-      result = await this.ttms.authenticate(input.utmId, input.password);
+      account = await this.ttms.authenticate(input.utmId, input.password);
     } catch (err) {
       if (err instanceof TtmsError) throw new HttpError(502, "TTMS_UNAVAILABLE", "UTM TTMS could not be reached. Please try again.");
       throw err;
     }
-    if (!result) throw new HttpError(401, "INVALID_CREDENTIALS", INVALID_CREDENTIALS);
+    if (!account) throw new HttpError(401, "INVALID_CREDENTIALS", INVALID_CREDENTIALS);
 
-    // The role is worked out, not selected: an existing local account keeps its
-    // stored role; otherwise auth-admin.php proves Administrator access, and a
-    // matric-number ID means Student, any other staff ID means Lecturer.
-    const existing = await this.users.findByUtmId(input.utmId);
-    let adminSessionId: string | null = null;
-    if (!existing || existing.role === "Admin") {
-      try {
-        adminSessionId = await this.ttms.adminSession(result.sessionId);
-      } catch (err) {
-        if (err instanceof TtmsError) throw new HttpError(502, "TTMS_UNAVAILABLE", "UTM TTMS could not be reached. Please try again.");
-        throw err;
-      }
+    const role = roleFromTtms(account.description);
+    if (!role) {
+      throw new HttpError(403, "NOT_ALLOWED", "Only Faculty of Computing students and lecturers can sign in with a TTMS account.");
     }
-    if (existing?.role === "Admin" && !adminSessionId) {
-      throw new HttpError(403, "NOT_ADMIN", "This account no longer has Administrator access.");
-    }
-    const role: Role = existing?.role ?? (adminSessionId ? "Admin" : MATRIC_PATTERN.test(input.utmId) ? "Student" : "Lecturer");
-    const user = await this.users.upsertExternalUser({ utmId: input.utmId, fullName: result.fullName, role });
-    this.upstreamSessions.set(user.user_id, { ttmsSessionId: result.sessionId, adminSessionId });
+    const loginName = (account.loginName || input.utmId).trim().toUpperCase();
+    const userId = role === "Lecturer" && account.staffNo && /^\d+$/.test(account.staffNo) ? `L${account.staffNo}` : loginName;
+    const user = await this.users.upsertExternalUser({
+      utmId: loginName,
+      userId,
+      fullName: account.fullName,
+      email: account.email,
+      role,
+    });
+    // The TTMS session ID stays in server memory only; it is never sent to the browser.
+    this.upstreamSessions.set(user.user_id, { ttmsSessionId: account.sessionId, adminSessionId: null });
     return user;
   }
 

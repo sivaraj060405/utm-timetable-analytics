@@ -61,7 +61,7 @@ export default function TimetableLookup({ initial, onBack, onNavigate, onLogout 
         detail: `Block ${room.building} · ${room.type}${room.capacity ? ` · ${room.capacity} seats` : ""}`,
       }));
     }
-    return (people.data ?? []).map((p) => ({ id: p.userId, title: p.fullName, detail: `${MODE_LABEL[mode]} · ${p.utmId}` }));
+    return (people.data ?? []).map((p) => ({ id: p.userId, title: p.fullName, detail: p.utmId ? `${MODE_LABEL[mode]} · ${p.utmId}` : MODE_LABEL[mode] }));
   }, [mode, people.data, rooms.data]);
 
   const filtered = useMemo(() => {

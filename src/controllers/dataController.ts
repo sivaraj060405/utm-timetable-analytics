@@ -97,8 +97,10 @@ export function currentTermId(today = new Date()): string {
   return `${year - 1}/${year}-2`;
 }
 
-/** Picks today's term when it exists, otherwise the newest one. */
+/** Picks the term the server marked as default, else today's term when it exists, otherwise the newest one. */
 export function defaultSemesterId(options: SemesterOption[], today = new Date()): string {
+  const marked = options.find((o) => o.isDefault);
+  if (marked) return marked.id;
   const current = currentTermId(today);
   return options.find((o) => o.id === current)?.id ?? options[0]?.id ?? current;
 }

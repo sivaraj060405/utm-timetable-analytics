@@ -4,6 +4,7 @@ import { ConfigError, loadConfig, type AppConfig } from "./config.js";
 import { createSqlClient } from "./db/client.js";
 import { createInitialiser } from "./db/init.js";
 import { lazySqlClient, type LazySqlClient } from "./db/lazy.js";
+import { ttmsCacheStore } from "./repositories/ttmsCacheRepository.js";
 import { TtmsClient } from "./services/ttmsProxy.js";
 
 export interface Bootstrapped extends CreatedApp {
@@ -17,7 +18,8 @@ export function bootstrap(env?: NodeJS.ProcessEnv): Bootstrapped {
   const config = env ? loadConfig(env) : loadConfig();
   const db = lazySqlClient(() => createSqlClient(config));
   const init = createInitialiser(() => db.ready(), { schemaFile: config.schemaFile, seedFile: config.seedFile });
-  const ttms = config.dataSource === "database" ? null : new TtmsClient(config.ttms);
+  const ttms =
+    config.dataSource === "database" ? null : new TtmsClient(config.ttms, undefined, undefined, ttmsCacheStore(db));
   const created = createApp({ config, db, init, ttms });
   return { ...created, config, db, init };
 }

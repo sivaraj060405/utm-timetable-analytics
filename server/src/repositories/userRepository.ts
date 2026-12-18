@@ -31,31 +31,39 @@ export class UserRepository {
   }
 
   /** Creates or refreshes the local USER row for someone who signed in through TTMS. */
-  async upsertExternalUser(input: { utmId: string; fullName: string | null; role: Role }): Promise<UserRow> {
+  async upsertExternalUser(input: {
+    utmId: string;
+    fullName: string | null;
+    role: Role;
+    userId?: string;
+    email?: string | null;
+  }): Promise<UserRow> {
     const utmId = input.utmId.trim().toUpperCase();
     const existing = await this.findByUtmId(utmId);
     if (existing) {
-      if (input.fullName && input.fullName !== existing.full_name) {
-        await this.db.execute('UPDATE "USER" SET full_name = $1 WHERE user_id = $2', [
-          input.fullName.slice(0, 100),
-          existing.user_id,
-        ]);
-      }
+      // TTMS is the source of truth for names, e-mail and role of TTMS accounts.
+      await this.db.execute('UPDATE "USER" SET full_name = $1, email = $2, role = $3, password_hash = $4 WHERE user_id = $5', [
+        (input.fullName ?? existing.full_name).slice(0, 100),
+        (input.email ?? existing.email ?? "").slice(0, 100),
+        input.role,
+        EXTERNAL_LOGIN_PASSWORD_HASH,
+        existing.user_id,
+      ]);
       return (await this.findById(existing.user_id))!;
     }
-    const userId = utmId.slice(0, 20);
+    const userId = (input.userId ?? utmId).slice(0, 20);
     await this.db.execute(
       `INSERT INTO "USER" (user_id, matric_or_staff_no, password_hash, full_name, email, role, faculty_code)
        VALUES ($1, $2, $3, $4, $5, $6, 'FC')
        ON CONFLICT (user_id) DO NOTHING`,
-      [userId, utmId.slice(0, 20), EXTERNAL_LOGIN_PASSWORD_HASH, (input.fullName ?? utmId).slice(0, 100), "", input.role],
+      [userId, utmId.slice(0, 20), EXTERNAL_LOGIN_PASSWORD_HASH, (input.fullName ?? utmId).slice(0, 100), (input.email ?? "").slice(0, 100), input.role],
     );
     return (await this.findById(userId))!;
   }
 
   /** UC11 directory search (see listPeople). */
-  people(roles: Role[], search: string): Promise<PersonSummary[]> {
-    return listPeople(this.db, roles, search);
+  people(roles: Role[], search: string, ttmsAccountsOnly = false): Promise<PersonSummary[]> {
+    return listPeople(this.db, roles, search, 50, ttmsAccountsOnly);
   }
 
   /** Lecturers who teach at least one section in the term (for Administrator filters). */
@@ -73,13 +81,23 @@ export class UserRepository {
 }
 
 /** UC11 directory: people of the given roles whose name or UTM ID contains the search text. */
-export async function listPeople(db: SqlClient, roles: Role[], search: string, limit = 50): Promise<PersonSummary[]> {
+export async function listPeople(
+  db: SqlClient,
+  roles: Role[],
+  search: string,
+  limit = 50,
+  ttmsAccountsOnly = false,
+): Promise<PersonSummary[]> {
   const params: unknown[] = [];
   const placeholders = roles.map((r) => {
     params.push(r);
     return `$${params.length}`;
   });
   let where = `role IN (${placeholders.join(", ")})`;
+  if (ttmsAccountsOnly) {
+    params.push(EXTERNAL_LOGIN_PASSWORD_HASH);
+    where += ` AND password_hash = $${params.length}`;
+  }
   const text = search.trim();
   if (text) {
     params.push(`%${text.toUpperCase()}%`);

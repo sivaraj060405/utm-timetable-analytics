@@ -7,7 +7,7 @@
   "functions": {
     "api/index.ts": {
       "includeFiles": "database/*.postgres.sql",
-      "maxDuration": 30
+      "maxDuration": 60
     }
   },
   "rewrites": [

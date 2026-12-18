@@ -64,7 +64,8 @@ function list(value: string | undefined, fallback: string[]): string[] {
 export function loadConfig(env: NodeJS.ProcessEnv = loadDotEnv()): AppConfig {
   const isProduction = env.NODE_ENV === "production" && !env.VITEST;
 
-  const dataSource = (env.DATA_SOURCE ?? "database").trim().toLowerCase();
+  // On Vercel the live system uses UTM TTMS unless told otherwise; locally the offline database is the default.
+  const dataSource = (env.DATA_SOURCE ?? (env.VERCEL ? "ttms" : "database")).trim().toLowerCase();
   if (dataSource !== "database" && dataSource !== "ttms" && dataSource !== "hybrid") {
     throw new ConfigError(`DATA_SOURCE must be "database", "hybrid" or "ttms" (got "${env.DATA_SOURCE}").`);
   }
@@ -84,13 +85,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = loadDotEnv()): AppConfig {
   const ttms: TtmsConfig = {
     baseUrl: env.TTMS_BASE_URL?.trim() || "http://web.fc.utm.my/ttms/web_man_webservice_json.cgi",
     authAdminUrl: env.TTMS_AUTH_ADMIN_URL?.trim() || "http://web.fc.utm.my/ttms/auth-admin.php",
-    allowInsecureLogin: bool(env.TTMS_ALLOW_INSECURE_LOGIN),
+    // TTMS only offers sign-in over plain HTTP. DATA_SOURCE=ttms needs it, so it is on unless explicitly turned off.
+    allowInsecureLogin: env.TTMS_ALLOW_INSECURE_LOGIN === undefined ? dataSource === "ttms" : bool(env.TTMS_ALLOW_INSECURE_LOGIN),
     facultyCode: env.TTMS_FACULTY_CODE?.trim() || "FSKSM",
     roomCodePrefixes: list(env.TTMS_ROOM_CODE_PREFIXES, ["N28-", "N28A-"]),
     slotHourOffset: int(env.TTMS_SLOT_HOUR_OFFSET, 6, "TTMS_SLOT_HOUR_OFFSET", 0),
     timeoutMs: int(env.TTMS_TIMEOUT_MS, 10000, "TTMS_TIMEOUT_MS"),
-    cacheMinutes: int(env.TTMS_CACHE_MINUTES, 10, "TTMS_CACHE_MINUTES", 0),
-    maxConcurrency: int(env.TTMS_MAX_CONCURRENCY, 4, "TTMS_MAX_CONCURRENCY"),
+    cacheMinutes: int(env.TTMS_CACHE_MINUTES, 360, "TTMS_CACHE_MINUTES", 0),
+    maxConcurrency: int(env.TTMS_MAX_CONCURRENCY, 12, "TTMS_MAX_CONCURRENCY"),
   };
 
   if (dataSource === "ttms" && !ttms.allowInsecureLogin) {

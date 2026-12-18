@@ -33,7 +33,9 @@ async function main(): Promise<void> {
   setInterval(() => void auth.expireOverdueSessions().catch(() => undefined), 5 * 60 * 1000).unref();
 
   if (data.live) {
-    console.log(`[server] DATA_SOURCE=${config.dataSource}: rooms and semesters come live from ${config.ttms.baseUrl}`);
+    console.log(
+      `[server] DATA_SOURCE=${config.dataSource}: ${config.dataSource === "ttms" ? "sign-in, timetables and rooms" : "rooms and semesters"} come live from ${config.ttms.baseUrl}`,
+    );
     data
       .syncCatalogue()
       .then((r) => console.log(`[server] Cached ${r.rooms} TTMS rooms and ${r.courses} courses into the database`))

@@ -58,4 +58,6 @@ export type SemesterOption = {
   session: string;
   semester: number;
   label: string;
+  /** Set by the server for TTMS accounts: open this term first. */
+  isDefault?: boolean;
 };

@@ -3,8 +3,10 @@ import { HttpError } from "../middleware/errors.js";
 import type { CourseRepository } from "../repositories/courseRepository.js";
 import type { RoomRepository } from "../repositories/roomRepository.js";
 import type { Term, TimetableRepository } from "../repositories/timetableRepository.js";
-import type { ApiMeta, Room, RoomBookingsPayload, Semester } from "../types.js";
+import { semesterLabel } from "../repositories/timetableRepository.js";
+import type { ApiMeta, Room, RoomBookingsPayload, Semester, TimetableEntry, UserProfile } from "../types.js";
 import { TtmsError, type TtmsClient } from "./ttmsProxy.js";
+import { TtmsTimetables } from "./ttmsTimetables.js";
 
 export interface Sourced<T> {
   data: T;
@@ -22,6 +24,9 @@ const FALLBACK_WARNING = "UTM TTMS is unavailable, so the last data stored in th
  *    per-person timetable entity. If TTMS fails, SQLite is used with a warning.
  */
 export class DataService {
+  /** Live timetables built from TTMS (DATA_SOURCE=ttms only). */
+  readonly tt: TtmsTimetables | null;
+
   constructor(
     private readonly config: AppConfig,
     private readonly timetables: TimetableRepository,
@@ -29,7 +34,72 @@ export class DataService {
     private readonly coursesRepo: CourseRepository,
     private readonly ttms: TtmsClient | null,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+  ) {
+    this.tt = config.dataSource === "ttms" && ttms ? new TtmsTimetables(ttms, config.ttms.slotHourOffset, config.ttms.maxConcurrency) : null;
+  }
+
+  /** True when personal, faculty and lookup timetables come from TTMS. */
+  get ttmsTimetables(): boolean {
+    return this.tt !== null;
+  }
+
+  /** Runs a TTMS request and turns a TTMS failure into a clear 502 for the user. */
+  async fromTtms<T>(fn: (tt: TtmsTimetables, ttms: TtmsClient) => Promise<T>): Promise<T> {
+    try {
+      return await fn(this.tt!, this.ttms!);
+    } catch (err) {
+      if (err instanceof TtmsError) {
+        console.error("[ttms]", err.message);
+        throw new HttpError(502, "TTMS_UNAVAILABLE", "UTM TTMS could not be reached. Please try again in a moment.");
+      }
+      throw err;
+    }
+  }
+
+  /** The current term according to TTMS term dates (falls back to the newest semester 1 or 2). */
+  async currentTtmsTerm(): Promise<Term> {
+    const list = (await this.ttms!.semesters()).filter((s) => s.semester === 1 || s.semester === 2);
+    const today = this.now().toISOString().slice(0, 10);
+    const current = list.find((s) => s.startDate && s.endDate && s.startDate <= today && today <= s.endDate) ?? list[0];
+    return { academicSession: current.academicSession, semester: current.semester };
+  }
+
+  /**
+   * Semester list for the signed-in user. With TTMS, students and lecturers see
+   * the terms in which they have classes plus the current term, and the newest
+   * term with classes is marked as the default.
+   */
+  async semestersFor(user: UserProfile): Promise<Sourced<Semester[]>> {
+    if (!this.tt) return this.semesters();
+    return this.fromTtms(async (tt, ttms) => {
+      const all = (await ttms.semesters()).filter((s) => s.semester === 1 || s.semester === 2);
+      const current = await this.currentTtmsTerm();
+      const key = (t: Term) => `${t.academicSession}-${t.semester}`;
+      if (user.role === "Admin") {
+        const list = all.slice(0, 6).map((s) => ({ ...s, isDefault: key(s) === key(current) }));
+        return { data: list, meta: this.meta("ttms") };
+      }
+      const own =
+        user.role === "Student" ? await tt.studentTerms(user.utmId) : await tt.lecturerTerms(staffNoOf(user) ?? "");
+      const wanted = new Map<string, Term>();
+      for (const t of [current, ...own.slice(0, 6)]) wanted.set(key(t), t);
+      const byKey = new Map(all.map((s) => [key(s), s]));
+      const defaultKey = own.length ? key(own[0]) : key(current);
+      const list = [...wanted.values()]
+        .sort((a, b) => b.academicSession.localeCompare(a.academicSession) || b.semester - a.semester)
+        .map((t) => ({ ...(byKey.get(key(t)) ?? { ...t, label: semesterLabel(t.academicSession, t.semester) }), isDefault: key(t) === defaultKey }));
+      return { data: list, meta: this.meta("ttms") };
+    });
+  }
+
+  /** UC02: the signed-in student's or lecturer's own classes from TTMS. */
+  personalFromTtms(user: UserProfile, term: Term): Promise<TimetableEntry[]> {
+    return this.fromTtms((tt) => {
+      if (user.role === "Student") return tt.forStudent(user.utmId, term);
+      const staffNo = staffNoOf(user);
+      return staffNo ? tt.forLecturer(staffNo, term) : tt.forLecturerName(user.fullName, term);
+    });
+  }
 
   get live(): boolean {
     return this.config.dataSource !== "database" && this.ttms !== null;
@@ -52,8 +122,9 @@ export class DataService {
     return { data: await this.timetables.listTerms(), meta: this.meta("database") };
   }
 
-  /** The term to use when the client does not name one: the newest term in the database. */
+  /** The term to use when the client does not name one: the current TTMS term, or the newest term in the database. */
   async defaultTerm(): Promise<Term> {
+    if (this.tt) return this.fromTtms(() => this.currentTtmsTerm());
     const latest = (await this.timetables.listTerms())[0];
     if (!latest) throw new HttpError(404, "NO_TERMS", "No timetable data has been loaded yet.");
     return { academicSession: latest.academicSession, semester: latest.semester };
@@ -82,7 +153,7 @@ export class DataService {
         return {
           data: { ...term, rooms, bookings, roomsWithSchedule, slotTimesEstimated: true },
           meta: this.meta("ttms", [
-            "TTMS gives slot numbers, not clock times. Times shown assume slot n starts at (n + 6):00 and are not confirmed.",
+            "Class times are worked out from TTMS slot numbers (slot 2 starts at 8:00 AM, each slot is one hour).",
           ]),
         };
       } catch (err) {
@@ -113,4 +184,9 @@ export class DataService {
     await this.coursesRepo.upsertMany(courses);
     return { rooms: rooms.length, courses: courses.length };
   }
+}
+
+/** Lecturers signed in through TTMS have user_id "L" + their TTMS staff number (no_pekerja). */
+export function staffNoOf(user: { userId: string; role: string }): string | null {
+  return user.role === "Lecturer" && /^L\d+$/.test(user.userId) ? user.userId.slice(1) : null;
 }

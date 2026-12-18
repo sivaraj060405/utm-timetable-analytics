@@ -22,7 +22,16 @@ import { semesterLabel, type Term } from "../repositories/timetableRepository.js
 export class TtmsError extends Error {}
 
 /** Public entities this server may request. Everything else is refused. */
-const ALLOWED_ENTITIES = ["sesisemester", "subjek", "subjek_seksyen", "ruang", "jadual_ruang", "jadual_subjek"] as const;
+const ALLOWED_ENTITIES = [
+  "sesisemester",
+  "subjek",
+  "subjek_seksyen",
+  "ruang",
+  "jadual_ruang",
+  "jadual_subjek",
+  "pelajar_subjek",
+  "pensyarah_subjek",
+] as const;
 type AllowedEntity = (typeof ALLOWED_ENTITIES)[number];
 
 /** TTMS day numbers: 1 = Sunday ... 7 = Saturday (verified). */
@@ -32,13 +41,66 @@ const CATALOGUE_TTL_MS = 24 * 60 * 60 * 1000;
 
 type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
+/** Durable copy of TTMS answers (the TTMS_CACHE table), so pages stay fast and survive a TTMS outage. */
+export interface TtmsCacheStore {
+  get(key: string): Promise<{ body: string; fetchedAt: number } | null>;
+  set(key: string, body: string, fetchedAt: number): Promise<void>;
+  /** Batch versions, used when one page needs many TTMS answers (one per room). */
+  getMany(keys: string[]): Promise<Map<string, { body: string; fetchedAt: number }>>;
+  setMany(rows: { key: string; body: string; fetchedAt: number }[]): Promise<void>;
+}
+
+/** One weekly class cell from jadual_subjek or jadual_ruang (one TTMS slot). */
+export interface ClassCell {
+  day: DayCode;
+  slot: number;
+  courseCode: string;
+  section: string;
+  roomCode: string | null;
+  roomShort: string | null;
+  roomName: string | null;
+}
+
+/** A subject section a person is (or was) registered in, or teaches. */
+export interface PersonSection {
+  academicSession: string;
+  semester: number;
+  courseCode: string;
+  section: string;
+  courseName: string | null;
+  enrolled: number | null;
+}
+
+/** subjek_seksyen for one term: course names, lecturers and enrolment per section. */
+export interface SectionIndex {
+  courseNames: Map<string, string>;
+  /** key `${courseCode}-${section}` */
+  sections: Map<string, { courseCode: string; section: string; lecturers: string[]; enrolled: number | null }>;
+}
+
+export interface TtmsAccount {
+  sessionId: string;
+  loginName: string;
+  fullName: string | null;
+  email: string | null;
+  /** "Pelajar FSKSM", "Pensyarah", ... */
+  description: string;
+  /** Lecturers only: the staff number used by pensyarah_subjek (differs from the login ID). */
+  staffNo: string | null;
+}
+
 export class TtmsClient {
   private readonly cache = new Map<string, { expires: number; value: unknown }>();
+  /** Stored rows already read in bulk by warmRooms(), so entity() does not query them again. */
+  private readonly preloaded = new Map<string, { body: string; fetchedAt: number } | null>();
+  /** While a bulk load runs, new answers are written to the store in one statement at the end. */
+  private pendingWrites: { key: string; body: string; fetchedAt: number }[] | null = null;
 
   constructor(
     private readonly cfg: TtmsConfig,
     private readonly fetchImpl: FetchLike = (input, init) => fetch(input, init),
     private readonly now: () => number = Date.now,
+    private readonly store: TtmsCacheStore | null = null,
   ) {}
 
   // ---------------------------------------------------------------- public data
@@ -57,14 +119,52 @@ export class TtmsClient {
     return parseCourses(raw);
   }
 
+  /**
+   * Runs fn (which requests jadual_ruang for many rooms) with the stored copies
+   * read in one query beforehand and new answers written in one query after.
+   */
+  async withRoomBatch<T>(term: Term, roomCodes: string[], fn: () => Promise<T>): Promise<T> {
+    if (!this.store) return fn();
+    const keys = roomCodes.map((roomCode) => {
+      const url = new URL(this.cfg.baseUrl);
+      url.searchParams.set("entity", "jadual_ruang");
+      for (const [k, v] of Object.entries({ sesi: term.academicSession, semester: String(term.semester), kod_ruang: roomCode })) {
+        url.searchParams.set(k, v);
+      }
+      return url.toString();
+    });
+    const missing = keys.filter((k) => !this.preloaded.has(k) && !(this.cache.get(k)?.expires ?? 0));
+    if (missing.length) {
+      const rows = await this.store.getMany(missing).catch(() => new Map<string, { body: string; fetchedAt: number }>());
+      for (const k of missing) this.preloaded.set(k, rows.get(k) ?? null);
+    }
+    const outer = this.pendingWrites;
+    this.pendingWrites = outer ?? [];
+    try {
+      return await fn();
+    } finally {
+      if (!outer) {
+        const writes = this.pendingWrites;
+        this.pendingWrites = null;
+        for (const k of keys) this.preloaded.delete(k);
+        if (writes.length) await this.store.setMany(writes).catch(() => undefined);
+      }
+    }
+  }
+
   /** Weekly bookings for the given rooms (one jadual_ruang call per room, cached). */
   async roomBookings(term: Term, roomCodes: string[]): Promise<{ bookings: RoomBooking[]; roomsWithSchedule: string[] }> {
+    return this.withRoomBatch(term, roomCodes, () => this.roomBookingsInner(term, roomCodes));
+  }
+
+  private async roomBookingsInner(term: Term, roomCodes: string[]): Promise<{ bookings: RoomBooking[]; roomsWithSchedule: string[] }> {
     const ttl = this.cfg.cacheMinutes * 60 * 1000;
     const perRoom = await mapWithConcurrency(roomCodes, this.cfg.maxConcurrency, async (roomCode) => {
       const raw = await this.entity(
         "jadual_ruang",
         { sesi: term.academicSession, semester: String(term.semester), kod_ruang: roomCode },
         ttl,
+        true,
       );
       return parseRoomSchedule(raw, roomCode, this.cfg.slotHourOffset);
     });
@@ -73,7 +173,47 @@ export class TtmsClient {
     return { bookings, roomsWithSchedule };
   }
 
-  // ---------------------------------------------------------------- sign-in (UNVERIFIED)
+  /** Class cells held in one room (events are left out). */
+  async roomClasses(term: Term, roomCode: string): Promise<ClassCell[]> {
+    const raw = await this.entity(
+      "jadual_ruang",
+      { sesi: term.academicSession, semester: String(term.semester), kod_ruang: roomCode },
+      this.cfg.cacheMinutes * 60 * 1000,
+      true,
+    );
+    return parseRoomClasses(raw, roomCode);
+  }
+
+  /** Weekly class cells of one subject section. */
+  async sectionClasses(term: Term, courseCode: string, section: string): Promise<ClassCell[]> {
+    const raw = await this.entity(
+      "jadual_subjek",
+      { sesi: term.academicSession, semester: String(term.semester), kod_subjek: courseCode, seksyen: section },
+      this.cfg.cacheMinutes * 60 * 1000,
+      true,
+    );
+    return parseSubjectClasses(raw);
+  }
+
+  /** Course names, lecturers and enrolment of every section in the term. */
+  async sectionIndex(term: Term): Promise<SectionIndex> {
+    const raw = await this.entity("subjek_seksyen", { sesi: term.academicSession, semester: String(term.semester) }, CATALOGUE_TTL_MS);
+    return parseSectionIndex(raw);
+  }
+
+  /** Every subject a student is or was registered in (all terms). */
+  async studentSections(matric: string): Promise<PersonSection[]> {
+    const raw = await this.entity("pelajar_subjek", { no_matrik: matric }, this.cfg.cacheMinutes * 60 * 1000);
+    return parsePersonSections(raw);
+  }
+
+  /** Every section a lecturer teaches or taught (all terms). staffNo is no_pekerja, not the login ID. */
+  async lecturerSections(staffNo: string): Promise<PersonSection[]> {
+    const raw = await this.entity("pensyarah_subjek", { no_pekerja: staffNo }, this.cfg.cacheMinutes * 60 * 1000);
+    return parsePersonSections(raw).filter((s) => s.academicSession !== "");
+  }
+
+  // ---------------------------------------------------------------- sign-in
 
   /**
    * TTMS "authentication" entity. The response format has never been observed
@@ -82,7 +222,7 @@ export class TtmsClient {
    * query string over plain HTTP, which is why config refuses this mode unless
    * TTMS_ALLOW_INSECURE_LOGIN=true. Never cached, never logged.
    */
-  async authenticate(utmId: string, password: string): Promise<{ sessionId: string; fullName: string | null } | null> {
+  async authenticate(utmId: string, password: string): Promise<TtmsAccount | null> {
     if (!this.cfg.allowInsecureLogin) throw new TtmsError("TTMS sign-in is disabled (TTMS_ALLOW_INSECURE_LOGIN is not true).");
     const url = new URL(this.cfg.baseUrl);
     url.searchParams.set("entity", "authentication");
@@ -92,7 +232,14 @@ export class TtmsClient {
     const record = firstRecord(tryParseJson(text));
     const sessionId = pickString(record, ["session_id", "sessionid", "sid"]);
     if (!sessionId) return null;
-    return { sessionId, fullName: pickString(record, ["nama", "full_name", "name", "nama_penuh"]) };
+    return {
+      sessionId,
+      loginName: pickString(record, ["login_name"]) ?? utmId,
+      fullName: cleanText(pickString(record, ["full_name", "nama", "name", "nama_penuh"])),
+      email: cleanText(pickString(record, ["email"])),
+      description: pickString(record, ["description"]) ?? "",
+      staffNo: pickString(record, ["no_pekerja"]),
+    };
   }
 
   /**
@@ -115,7 +262,7 @@ export class TtmsClient {
 
   // ---------------------------------------------------------------- plumbing
 
-  private async entity(entity: AllowedEntity, params: Record<string, string>, ttlMs: number): Promise<unknown> {
+  private async entity(entity: AllowedEntity, params: Record<string, string>, ttlMs: number, retryOnEmpty = false): Promise<unknown> {
     if (!(ALLOWED_ENTITIES as readonly string[]).includes(entity)) {
       throw new TtmsError(`TTMS entity "${entity}" is not on the allow-list.`);
     }
@@ -127,13 +274,46 @@ export class TtmsClient {
     const hit = this.cache.get(key);
     if (hit && hit.expires > this.now()) return hit.value;
 
-    const text = await this.fetchText(url, entity);
-    const value = tryParseJson(text);
-    if (value === undefined) {
-      throw new TtmsError(`TTMS returned its help page instead of data for "${entity}". Check the parameters.`);
+    const stored = this.preloaded.has(key)
+      ? this.preloaded.get(key)!
+      : this.store
+        ? await this.store.get(key).catch(() => null)
+        : null;
+    if (stored && ttlMs > 0 && stored.fetchedAt + ttlMs > this.now()) {
+      const value = tryParseJson(stored.body);
+      if (value !== undefined) {
+        this.cache.set(key, { expires: stored.fetchedAt + ttlMs, value });
+        return value;
+      }
     }
-    if (ttlMs > 0) this.cache.set(key, { expires: this.now() + ttlMs, value });
-    return value;
+
+    try {
+      let text = await this.fetchText(url, entity);
+      let value = tryParseJson(text);
+      // TTMS sometimes answers a valid request with an empty placeholder; one retry usually fixes it.
+      if (retryOnEmpty && value !== undefined && isEmptyPlaceholder(value)) {
+        text = await this.fetchText(url, entity);
+        value = tryParseJson(text);
+      }
+      if (value === undefined) {
+        throw new TtmsError(`TTMS returned its help page instead of data for "${entity}". Check the parameters.`);
+      }
+      const empty = isEmptyPlaceholder(value);
+      // Empty answers are kept only briefly, in case they were a TTMS hiccup.
+      if (ttlMs > 0) this.cache.set(key, { expires: this.now() + (empty ? Math.min(ttlMs, 60_000) : ttlMs), value });
+      // Empty answers are stored as if older, so they expire after about 10 minutes instead of the full TTL.
+      const storedAt = empty ? this.now() - Math.max(0, ttlMs - 10 * 60_000) : this.now();
+      if (this.pendingWrites) this.pendingWrites.push({ key, body: text, fetchedAt: storedAt });
+      else if (this.store) await this.store.set(key, text, storedAt).catch(() => undefined);
+      return value;
+    } catch (err) {
+      // TTMS down: fall back to the last stored copy, however old.
+      if (err instanceof TtmsError && stored) {
+        const value = tryParseJson(stored.body);
+        if (value !== undefined) return value;
+      }
+      throw err;
+    }
   }
 
   private async fetchText(url: URL, what: string): Promise<string> {
@@ -216,9 +396,7 @@ export function parseCourses(raw: unknown): CourseInput[] {
  */
 export function parseRoomSchedule(raw: unknown, roomCode: string, slotHourOffset: number): RoomBooking[] {
   const list = requireArray(raw, "jadual_ruang");
-  if (list.length > 0 && list.every((x) => x === null)) {
-    throw new TtmsError(`TTMS returned an empty placeholder for room ${roomCode}.`);
-  }
+  if (isEmptyPlaceholder(list)) return [];
 
   interface Cell {
     day: DayCode;
@@ -290,6 +468,103 @@ export function parseRoomSchedule(raw: unknown, roomCode: string, slotHourOffset
   return bookings.sort((a, b) => dayIndex(a.dayOfWeek) - dayIndex(b.dayOfWeek) || a.startTime.localeCompare(b.startTime));
 }
 
+/** jadual_ruang: class records only (events have no subject). */
+export function parseRoomClasses(raw: unknown, roomCode: string): ClassCell[] {
+  const out: ClassCell[] = [];
+  for (const item of requireArray(raw, "jadual_ruang")) {
+    if (!isObject(item) || !isObject(item.subjek)) continue;
+    const day = TTMS_DAY[Number(item.hari)];
+    const slot = Number(item.masa);
+    const code = typeof item.subjek.kod_subjek === "string" ? item.subjek.kod_subjek.trim().toUpperCase() : "";
+    const section = item.subjek.seksyen === null || item.subjek.seksyen === undefined ? "" : String(item.subjek.seksyen).trim();
+    if (!day || !Number.isInteger(slot) || slot < 1 || slot > 16 || !code || !section) continue;
+    out.push({ day, slot, courseCode: code, section, roomCode, roomShort: null, roomName: null });
+  }
+  return out;
+}
+
+/** jadual_subjek: one record per day and slot, with the room inside. */
+export function parseSubjectClasses(raw: unknown): ClassCell[] {
+  const out: ClassCell[] = [];
+  for (const item of requireArray(raw, "jadual_subjek")) {
+    if (!isObject(item)) continue;
+    const day = TTMS_DAY[Number(item.hari)];
+    const slot = Number(item.masa);
+    const code = typeof item.kod_subjek === "string" ? item.kod_subjek.trim().toUpperCase() : "";
+    const section = item.seksyen === null || item.seksyen === undefined ? "" : String(item.seksyen).trim();
+    if (!day || !Number.isInteger(slot) || slot < 1 || slot > 16 || !code || !section) continue;
+    const ruang = isObject(item.ruang) ? item.ruang : null;
+    out.push({
+      day,
+      slot,
+      courseCode: code,
+      section,
+      roomCode: ruang && typeof ruang.kod_ruang === "string" ? ruang.kod_ruang.trim().toUpperCase() : null,
+      roomShort: ruang ? cleanText(ruang.nama_ruang_singkatan) : null,
+      roomName: ruang ? cleanText(ruang.nama_ruang) : null,
+    });
+  }
+  return out;
+}
+
+export function parseSectionIndex(raw: unknown): SectionIndex {
+  const index: SectionIndex = { courseNames: new Map(), sections: new Map() };
+  for (const item of requireArray(raw, "subjek_seksyen")) {
+    if (!isObject(item) || typeof item.kod_subjek !== "string") continue;
+    const code = item.kod_subjek.trim().toUpperCase();
+    const name = cleanText(item.nama_subjek);
+    if (name) index.courseNames.set(code, name);
+    const list = Array.isArray(item.seksyen_list) ? item.seksyen_list : [];
+    for (const sec of list) {
+      if (!isObject(sec) || sec.seksyen === null || sec.seksyen === undefined) continue;
+      const section = String(sec.seksyen).trim();
+      const key = `${code}-${section}`;
+      const lecturer = cleanText(sec.pensyarah);
+      const enrolled = Number(sec.bil_pelajar);
+      const entry = index.sections.get(key) ?? { courseCode: code, section, lecturers: [], enrolled: null };
+      if (lecturer && !entry.lecturers.includes(lecturer)) entry.lecturers.push(lecturer);
+      if (Number.isFinite(enrolled)) entry.enrolled = (entry.enrolled ?? 0) + enrolled;
+      index.sections.set(key, entry);
+    }
+  }
+  return index;
+}
+
+/** pelajar_subjek and pensyarah_subjek share these fields. */
+export function parsePersonSections(raw: unknown): PersonSection[] {
+  const out: PersonSection[] = [];
+  const seen = new Set<string>();
+  for (const item of requireArray(raw, "person subjects")) {
+    if (!isObject(item) || typeof item.kod_subjek !== "string") continue;
+    const sesi = typeof item.sesi === "string" ? item.sesi.trim() : "";
+    const semester = Number(item.semester);
+    const code = item.kod_subjek.trim().toUpperCase();
+    const section = item.seksyen === null || item.seksyen === undefined ? "" : String(item.seksyen).trim();
+    if (!/^\d{4}\/\d{4}$/.test(sesi) || ![1, 2, 3].includes(semester) || !code || !section) continue;
+    const key = `${sesi}-${semester}-${code}-${section}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const enrolled = Number(item.bil_pelajar);
+    out.push({
+      academicSession: sesi,
+      semester,
+      courseCode: code,
+      section,
+      courseName: cleanText(item.nama_subjek),
+      enrolled: Number.isFinite(enrolled) ? enrolled : null,
+    });
+  }
+  return out;
+}
+
+/** [null], [{"subjek":{"kod_subjek":null,"seksyen":null}}] and similar "nothing here" answers. */
+export function isEmptyPlaceholder(value: unknown): boolean {
+  if (!Array.isArray(value)) return false;
+  if (value.length === 0) return true;
+  const blank = (v: unknown): boolean => v === null || v === undefined || (isObject(v) && Object.values(v).every(blank));
+  return value.every(blank);
+}
+
 // ==================================================================== helpers
 
 function requireArray(raw: unknown, entity: string): unknown[] {
@@ -331,7 +606,7 @@ function roomTypeFromJenis(jenis: unknown): string {
 
 function tryParseJson(text: string): unknown {
   try {
-    return JSON.parse(text);
+    return JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch {
     return undefined;
   }

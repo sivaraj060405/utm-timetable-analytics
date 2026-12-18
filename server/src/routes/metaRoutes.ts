@@ -2,7 +2,7 @@ import { Router } from "express";
 import type { AppConfig } from "../config.js";
 import type { LazySqlClient } from "../db/lazy.js";
 import type { InitResult } from "../db/init.js";
-import { requireAuth } from "../middleware/auth.js";
+import { authOf, requireAuth } from "../middleware/auth.js";
 import type { AuthService } from "../services/authService.js";
 import type { DataService } from "../services/dataService.js";
 
@@ -73,8 +73,8 @@ export function metaRoutes(
   });
 
   // GET /api/semesters
-  router.get("/semesters", requireAuth(auth), async (_req, res) => {
-    res.json(await data.semesters());
+  router.get("/semesters", requireAuth(auth), async (req, res) => {
+    res.json(await data.semestersFor(authOf(req).user));
   });
 
   return router;

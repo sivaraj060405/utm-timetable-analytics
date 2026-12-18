@@ -77,3 +77,11 @@ CREATE INDEX IF NOT EXISTS idx_enrolment_student   ON STUDENT_ENROLLMENT (studen
 CREATE INDEX IF NOT EXISTS idx_enrolment_section   ON STUDENT_ENROLLMENT (section_id);
 CREATE INDEX IF NOT EXISTS idx_slot_section        ON TIMETABLE_SLOT (section_id);
 CREATE INDEX IF NOT EXISTS idx_slot_room_day       ON TIMETABLE_SLOT (room_code, day_of_week);
+
+-- Cache of public UTM TTMS answers (DATA_SOURCE=ttms). Not part of the SRS ERD:
+-- it only stores copies of TTMS data so pages stay fast and survive a TTMS outage.
+CREATE TABLE IF NOT EXISTS TTMS_CACHE (
+    cache_key   VARCHAR(400) PRIMARY KEY,
+    body        TEXT         NOT NULL,
+    fetched_ms  BIGINT       NOT NULL
+);
