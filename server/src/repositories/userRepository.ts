@@ -1,5 +1,5 @@
 import type { SqlClient } from "../db/client.js";
-import type { LecturerSummary, Role, UserProfile } from "../types.js";
+import type { LecturerSummary, PersonSummary, Role, UserProfile } from "../types.js";
 import type { Term } from "./timetableRepository.js";
 
 export interface UserRow {
@@ -53,6 +53,11 @@ export class UserRepository {
     return (await this.findById(userId))!;
   }
 
+  /** UC11 directory search (see listPeople). */
+  people(roles: Role[], search: string): Promise<PersonSummary[]> {
+    return listPeople(this.db, roles, search);
+  }
+
   /** Lecturers who teach at least one section in the term (for Administrator filters). */
   async listLecturers(term: Term): Promise<LecturerSummary[]> {
     const rows = await this.db.query<{ user_id: string; full_name: string }>(
@@ -65,6 +70,33 @@ export class UserRepository {
     );
     return rows.map((r) => ({ lecturerId: r.user_id, fullName: r.full_name }));
   }
+}
+
+/** UC11 directory: people of the given roles whose name or UTM ID contains the search text. */
+export async function listPeople(db: SqlClient, roles: Role[], search: string, limit = 50): Promise<PersonSummary[]> {
+  const params: unknown[] = [];
+  const placeholders = roles.map((r) => {
+    params.push(r);
+    return `$${params.length}`;
+  });
+  let where = `role IN (${placeholders.join(", ")})`;
+  const text = search.trim();
+  if (text) {
+    params.push(`%${text.toUpperCase()}%`);
+    where += ` AND (UPPER(full_name) LIKE $${params.length} OR UPPER(matric_or_staff_no) LIKE $${params.length})`;
+  }
+  const rows = await db.query<{ user_id: string; matric_or_staff_no: string; full_name: string; role: Role }>(
+    `SELECT user_id, matric_or_staff_no, full_name, role FROM "USER"
+      WHERE ${where}
+      ORDER BY CASE role WHEN 'Lecturer' THEN 1 ELSE 2 END, full_name
+      LIMIT ${Math.max(1, Math.min(limit, 200))}`,
+    params,
+  );
+  return rows.map(toPerson);
+}
+
+export function toPerson(row: Pick<UserRow, "user_id" | "matric_or_staff_no" | "full_name" | "role">): PersonSummary {
+  return { userId: row.user_id, utmId: row.matric_or_staff_no, fullName: row.full_name, role: row.role };
 }
 
 export function toProfile(row: UserRow): UserProfile {

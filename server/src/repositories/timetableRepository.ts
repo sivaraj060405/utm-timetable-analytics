@@ -81,6 +81,17 @@ export class TimetableRepository {
     return rows.map(toEntry);
   }
 
+  /** UC10: every class held in one venue (room) during the term. */
+  async forRoom(roomCode: string, term: Term): Promise<TimetableEntry[]> {
+    const rows = await this.db.query<SlotRow>(
+      `${BASE_SELECT}
+       WHERE UPPER(ts.room_code) = UPPER($1) AND cs.academic_session = $2 AND cs.semester = $3
+       ${ORDER_BY}`,
+      [roomCode, term.academicSession, term.semester],
+    );
+    return rows.map(toEntry);
+  }
+
   /** UC03/UC06 for the Administrator: every slot in the faculty for the term. */
   async forFaculty(term: Term, filters: FacultyFilters = {}): Promise<TimetableEntry[]> {
     const params: (string | number)[] = [term.academicSession, term.semester];

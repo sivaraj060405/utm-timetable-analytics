@@ -2,19 +2,12 @@ import { useState, type FormEvent } from "react";
 import { ErrorMessage, InputField, PrimaryButton, ThemeToggle } from "../components/ui";
 import { validateNonEmptyFields } from "../controllers/authController";
 import { loadRememberedId } from "../auth/session";
-import type { UserRole } from "../types/timetable";
-
-const roles: Array<{ id: UserRole; label: string; placeholder: string }> = [
-  { id: "student", label: "Student", placeholder: "e.g. A24CS0001" },
-  { id: "lecturer", label: "Lecturer", placeholder: "e.g. STF1001" },
-  { id: "admin", label: "Administrator", placeholder: "e.g. ADM1001" },
-];
 
 /** UTMDigital's UTMID self-reset page. Passwords are managed by UTM, not by this app. */
 export const UTM_PASSWORD_RESET_URL = "https://utmid.utm.my";
 
+/** The user never picks a role: the server reads it from the account (USER.role). */
 export type LoginSubmission = {
-  role: UserRole;
   identifier: string;
   password: string;
   rememberMe: boolean;
@@ -65,25 +58,18 @@ export default function LoginPage({
   onLogin,
 }: LoginPageProps) {
   const [rememberedId] = useState(() => loadRememberedId());
-  const [role, setRole] = useState<UserRole>("student");
   const [identifier, setIdentifier] = useState(rememberedId);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(Boolean(rememberedId));
   const [errors, setErrors] = useState<{ identifier?: string; password?: string }>({});
-  const selectedRole = roles.find((item) => item.id === role)!;
-
-  function handleRoleChange(nextRole: UserRole) {
-    setRole(nextRole);
-    setErrors({});
-  }
 
   async function submit() {
     // UC01 step 3: nothing is sent while a field is empty.
     const nextErrors = validateNonEmptyFields(identifier, password);
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length) return;
-    await onLogin({ role, identifier: identifier.trim(), password, rememberMe });
+    await onLogin({ identifier: identifier.trim(), password, rememberMe });
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -119,26 +105,10 @@ export default function LoginPage({
               <span>Faculty of Computing</span>
             </div>
             <h2>Welcome back</h2>
-            <p>Sign in to view your academic timetable.</p>
+            <p>Sign in with your UTM ID. Your timetable opens for your account automatically.</p>
           </header>
 
           <form onSubmit={handleSubmit} noValidate>
-            <fieldset>
-              <legend>Sign in as</legend>
-              <div className="role-switcher">
-                {roles.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={role === item.id ? "active" : ""}
-                    aria-pressed={role === item.id}
-                    onClick={() => handleRoleChange(item.id)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
 
             <InputField
               label="UTM ID or username"
@@ -149,7 +119,7 @@ export default function LoginPage({
                   setErrors((current) => ({ ...current, identifier: undefined }));
               }}
               autoComplete="username"
-              placeholder={selectedRole.placeholder}
+              placeholder="e.g. A24CS0001 or STF1001"
               error={errors.identifier}
               leadingIcon={<UserIcon />}
             />

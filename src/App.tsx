@@ -3,6 +3,7 @@ import AnalyticsDashboard from "./pages/AnalyticsDashboard";
 import LoginPage, { type LoginSubmission } from "./pages/LoginPage";
 import RoomDashboard from "./pages/RoomDashboard";
 import TimetableDashboard from "./pages/TimetableDashboard";
+import TimetableLookup, { type LookupTarget } from "./pages/TimetableLookup";
 import { ThemeToggle } from "./components/ui";
 import { canAccessScreen, type Screen } from "./auth/rbac";
 import { useSessionContext } from "./auth/SessionContext";
@@ -73,6 +74,8 @@ export default function App() {
   const [error, setError] = useState("");
   const [canRetry, setCanRetry] = useState(false);
   const [screen, setScreen] = useState<Screen>("timetable");
+  // UC10/UC11: the lookup page opens on top of a tab and "Back" returns to it.
+  const [lookup, setLookup] = useState<{ target: LookupTarget; from: Screen } | null>(null);
 
   async function handleLogin(submission: LoginSubmission) {
     setError("");
@@ -80,7 +83,6 @@ export default function App() {
     setLoading(true);
     try {
       const result = await signIn({
-        role: submission.role,
         utmId: submission.identifier,
         password: submission.password,
         rememberMe: submission.rememberMe,
@@ -100,6 +102,7 @@ export default function App() {
 
   function handleLogout() {
     setScreen("timetable");
+    setLookup(null);
     setError("");
     void endSession();
   }
@@ -126,7 +129,22 @@ export default function App() {
   }
 
   const safeScreen = canAccessScreen(session.principal.role, screen) ? screen : "timetable";
-  const navigation = { onNavigate: setScreen, onLogout: handleLogout };
+  const navigate = (next: Screen) => {
+    setLookup(null);
+    setScreen(next);
+  };
+  const navigation = { onNavigate: navigate, onLogout: handleLogout };
+
+  if (lookup) {
+    return (
+      <TimetableLookup
+        key={`${session.id}:${lookup.target.mode}:${lookup.target.id ?? ""}`}
+        initial={lookup.target}
+        onBack={() => navigate(lookup.from)}
+        {...navigation}
+      />
+    );
+  }
 
   // Pages are keyed by session id so a new sign-in never inherits the previous
   // user's filters, search text or open dialogs.
@@ -143,8 +161,20 @@ export default function App() {
   }
 
   if (safeScreen === "rooms") {
-    return <RoomDashboard key={session.id} {...navigation} />;
+    return (
+      <RoomDashboard
+        key={session.id}
+        {...navigation}
+        onOpenVenue={(roomCode) => setLookup({ target: { mode: "venue", id: roomCode }, from: "rooms" })}
+      />
+    );
   }
 
-  return <TimetableDashboard key={session.id} {...navigation} />;
+  return (
+    <TimetableDashboard
+      key={session.id}
+      {...navigation}
+      onOpenLookup={() => setLookup({ target: { mode: "lecturer" }, from: "timetable" })}
+    />
+  );
 }

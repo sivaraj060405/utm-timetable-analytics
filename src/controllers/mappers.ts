@@ -35,10 +35,6 @@ export function roleFromApi(role: Role): UserRole {
   return role === "Admin" ? "admin" : role === "Lecturer" ? "lecturer" : "student";
 }
 
-export function roleToApi(role: UserRole): Role {
-  return role === "admin" ? "Admin" : role === "lecturer" ? "Lecturer" : "Student";
-}
-
 export function toPrincipal(user: UserProfile): AuthenticatedPrincipal {
   return {
     id: user.userId,

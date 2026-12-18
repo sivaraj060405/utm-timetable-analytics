@@ -13,6 +13,7 @@ import { SessionRepository } from "./repositories/sessionRepository.js";
 import { TimetableRepository } from "./repositories/timetableRepository.js";
 import { UserRepository } from "./repositories/userRepository.js";
 import { authRoutes } from "./routes/authRoutes.js";
+import { lookupRoutes } from "./routes/lookupRoutes.js";
 import { metaRoutes } from "./routes/metaRoutes.js";
 import { roomRoutes } from "./routes/roomRoutes.js";
 import { facultyRoutes, timetableRoutes } from "./routes/timetableRoutes.js";
@@ -78,6 +79,7 @@ export function createApp({ config, db, init, ttms, now }: AppDependencies): Cre
   app.use("/api/auth", authRoutes(auth, new LoginAttemptLimiter()));
   app.use("/api/timetable", timetableRoutes(auth, data, timetables));
   app.use("/api/faculty", facultyRoutes(auth, data, timetables, users));
+  app.use("/api/lookup", lookupRoutes(auth, data, timetables, users, rooms));
   app.use("/api/rooms", roomRoutes(auth, data));
   app.use("/api", notFound);
 

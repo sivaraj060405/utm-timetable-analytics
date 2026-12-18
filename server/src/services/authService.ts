@@ -8,8 +8,8 @@ import { generateToken, hashToken, newSessionId } from "../security/tokens.js";
 import type { LoginResult, Role, UserProfile } from "../types.js";
 import { TtmsError, type TtmsClient } from "./ttmsProxy.js";
 
+/** The role is never chosen by the user: it comes from the account (USER.role). */
 export interface LoginInput {
-  role: Role;
   utmId: string;
   password: string;
   rememberMe: boolean;
@@ -21,8 +21,8 @@ export interface AuthContext {
   expiresAt: string;
 }
 
-const ROLE_LABEL: Record<Role, string> = { Student: "Student", Lecturer: "Lecturer", Admin: "Administrator" };
-export const NOT_ADMIN_MESSAGE = "This account does not have Administrator access.";
+/** UTM matric numbers look like A24CS0001; staff IDs do not. Used only for new TTMS accounts. */
+const MATRIC_PATTERN = /^[A-Z]\d{2}[A-Z]{2}\d{4}$/i;
 const INVALID_CREDENTIALS = "Invalid UTM ID or password.";
 
 /**
@@ -78,7 +78,6 @@ export class AuthService {
     // Always run a hash comparison so unknown IDs take as long as wrong passwords.
     const passwordOk = verifyPassword(input.password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
     if (!user || !passwordOk) throw new HttpError(401, "INVALID_CREDENTIALS", INVALID_CREDENTIALS);
-    this.checkRole(input.role, user.role);
     return user;
   }
 
@@ -93,35 +92,26 @@ export class AuthService {
     }
     if (!result) throw new HttpError(401, "INVALID_CREDENTIALS", INVALID_CREDENTIALS);
 
+    // The role is worked out, not selected: an existing local account keeps its
+    // stored role; otherwise auth-admin.php proves Administrator access, and a
+    // matric-number ID means Student, any other staff ID means Lecturer.
+    const existing = await this.users.findByUtmId(input.utmId);
     let adminSessionId: string | null = null;
-    if (input.role === "Admin") {
+    if (!existing || existing.role === "Admin") {
       try {
         adminSessionId = await this.ttms.adminSession(result.sessionId);
       } catch (err) {
         if (err instanceof TtmsError) throw new HttpError(502, "TTMS_UNAVAILABLE", "UTM TTMS could not be reached. Please try again.");
         throw err;
       }
-      if (!adminSessionId) throw new HttpError(403, "NOT_ADMIN", NOT_ADMIN_MESSAGE);
     }
-
-    // TTMS does not say whether an account is a student or a lecturer, so the
-    // selected role is kept (Admin is proven by auth-admin.php above). An
-    // existing local account keeps its stored role.
-    const existing = await this.users.findByUtmId(input.utmId);
-    if (existing) this.checkRole(input.role, existing.role);
-    const user = await this.users.upsertExternalUser({ utmId: input.utmId, fullName: result.fullName, role: input.role });
+    if (existing?.role === "Admin" && !adminSessionId) {
+      throw new HttpError(403, "NOT_ADMIN", "This account no longer has Administrator access.");
+    }
+    const role: Role = existing?.role ?? (adminSessionId ? "Admin" : MATRIC_PATTERN.test(input.utmId) ? "Student" : "Lecturer");
+    const user = await this.users.upsertExternalUser({ utmId: input.utmId, fullName: result.fullName, role });
     this.upstreamSessions.set(user.user_id, { ttmsSessionId: result.sessionId, adminSessionId });
     return user;
-  }
-
-  private checkRole(selected: Role, actual: Role): void {
-    if (selected === actual) return;
-    if (selected === "Admin") throw new HttpError(403, "NOT_ADMIN", NOT_ADMIN_MESSAGE);
-    throw new HttpError(
-      403,
-      "ROLE_MISMATCH",
-      `This account is registered as a ${ROLE_LABEL[actual]}. Choose "${ROLE_LABEL[actual]}" to sign in.`,
-    );
   }
 
   /** Resolves a bearer token to its user. Expired sessions are marked Expired. */

@@ -23,6 +23,8 @@ import { useTheme } from "../theme";
 type RoomDashboardProps = {
   onNavigate: (screen: NavigationItem) => void;
   onLogout: () => void;
+  /** UC10: opens the full weekly timetable of a venue. */
+  onOpenVenue?: (roomCode: string) => void;
 };
 
 // Stable empty lists keep memoised calculations from re-running every render.
@@ -113,7 +115,7 @@ function statusCopy(status: RoomScheduleStatus) {
 
 const BLOCKS = ["all", "N28", "N28A"] as const;
 
-export default function RoomDashboard({ onNavigate, onLogout }: RoomDashboardProps) {
+export default function RoomDashboard({ onNavigate, onLogout, onOpenVenue }: RoomDashboardProps) {
   const { session, principal } = useActiveSession();
   const role = principal.role;
   const canViewUtilisation = can(role, "rooms:utilisation");
@@ -385,7 +387,7 @@ export default function RoomDashboard({ onNavigate, onLogout }: RoomDashboardPro
         </div>
         <span className="current-semester">
           <Icon name="calendar" />
-          {selected ? `${selected.session} · Semester ${selected.semester === 1 ? "I" : "II"}` : "Loading…"}
+          {selected ? `${selected.session} · Semester ${selected.semester}` : "Loading…"}
         </span>
       </header>
 
@@ -960,6 +962,11 @@ export default function RoomDashboard({ onNavigate, onLogout }: RoomDashboardPro
               <div className="analytics-inline-empty">
                 Schedule unknown: this room has no schedule records for the selected semester.
               </div>
+            )}
+            {onOpenVenue && (
+              <SecondaryButton type="button" fullWidth className="venue-week-button" onClick={() => onOpenVenue(selectedRoom.id)}>
+                View full weekly venue timetable
+              </SecondaryButton>
             )}
             <p className="detail-demo-note">
               Room status is based on scheduled TTMS bookings only. &lsquo;No scheduled booking&rsquo;

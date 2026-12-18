@@ -331,7 +331,7 @@ export default function AnalyticsDashboard({ onNavigate, onLogout }: AnalyticsDa
         </div>
         <span className="current-semester">
           <Icon name="calendar" />
-          {selected ? `${selected.session} · Semester ${selected.semester === 1 ? "I" : "II"}` : "Loading…"}
+          {selected ? `${selected.session} · Semester ${selected.semester}` : "Loading…"}
         </span>
       </header>
 

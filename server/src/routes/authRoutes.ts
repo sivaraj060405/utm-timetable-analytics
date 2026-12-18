@@ -8,7 +8,7 @@ import { parseLoginBody } from "../utils/validation.js";
 export function authRoutes(auth: AuthService, limiter: LoginAttemptLimiter): Router {
   const router = Router();
 
-  // UC01: POST /api/auth/login  { role, utmId, password, rememberMe? }
+  // UC01: POST /api/auth/login  { utmId, password, rememberMe? } (role comes from USER.role)
   router.post("/login", async (req, res) => {
     const body = parseLoginBody(req.body);
     const ip = req.ip ?? "unknown";

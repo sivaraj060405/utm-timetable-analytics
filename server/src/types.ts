@@ -99,6 +99,30 @@ export interface LecturerSummary {
   fullName: string;
 }
 
+/** UC11: one entry in the person directory (no email or password data). */
+export interface PersonSummary {
+  userId: string;
+  utmId: string;
+  fullName: string;
+  role: Role;
+}
+
+/** UC11: whose timetable is being shown. */
+export interface PersonTimetablePayload {
+  academicSession: string;
+  semester: number;
+  person: PersonSummary;
+  entries: TimetableEntry[];
+}
+
+/** UC10: a venue (room) and every class held in it during the term. */
+export interface VenueTimetablePayload {
+  academicSession: string;
+  semester: number;
+  room: Room;
+  entries: TimetableEntry[];
+}
+
 export interface ApiMeta {
   source: "database" | "ttms";
   generatedAt: string;

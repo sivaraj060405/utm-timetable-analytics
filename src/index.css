@@ -4409,3 +4409,162 @@ body {
   color: #f3d58a;
   background: #2e2613;
 }
+
+/* ---------- UC10 / UC11 timetable lookup ---------- */
+.lookup-back {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid rgb(255 255 255 / 25%);
+  border-radius: 10px;
+  color: white;
+  background: rgb(255 255 255 / 10%);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.lookup-modes {
+  display: flex;
+  width: 100%;
+  margin-bottom: 12px;
+}
+.lookup-modes button {
+  flex: 1;
+  justify-content: center;
+  min-height: 34px;
+  font-size: 11px;
+}
+.lookup-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.lookup-results button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+.lookup-results button:hover,
+.lookup-results button:focus-visible {
+  border-color: var(--color-secondary);
+}
+.lookup-results strong {
+  display: block;
+  font-size: 12px;
+}
+.lookup-results small {
+  display: block;
+  margin-top: 2px;
+  color: var(--color-text-muted);
+  font-size: 10px;
+}
+.lookup-results > li > button > span:last-child {
+  color: var(--color-text-muted);
+  font-size: 18px;
+}
+.lookup-none {
+  padding: 16px;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  text-align: center;
+}
+.lookup-change {
+  margin: 10px 0 12px;
+}
+.lookup-summary {
+  margin-bottom: 12px;
+}
+.lookup-day {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.lookup-free {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--color-border);
+  border-radius: 12px;
+  color: var(--color-text-muted);
+  font-size: 10px;
+}
+.lookup-clash {
+  flex-direction: column;
+  gap: 4px;
+}
+.lookup-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+}
+.lookup-entry > span:first-child {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: var(--color-primary);
+  background: var(--color-light-blue);
+}
+.lookup-entry svg {
+  width: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+.lookup-entry strong {
+  display: block;
+  font-size: 12px;
+}
+.lookup-entry small {
+  display: block;
+  margin-top: 2px;
+  color: var(--color-text-muted);
+  font-size: 10px;
+}
+.lookup-entry > span:last-child {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: 18px;
+}
+[data-theme="dark"] .lookup-results button,
+[data-theme="dark"] .lookup-entry {
+  border-color: #2a3a52;
+  color: #e6eef8;
+  background: #16233a;
+}
+[data-theme="dark"] .lookup-entry > span:first-child {
+  color: #cfe0f5;
+  background: #1f3352;
+}
+[data-theme="dark"] .lookup-free {
+  border-color: #2a3a52;
+}
+.venue-week-button {
+  margin-top: 12px;
+}

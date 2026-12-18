@@ -7,13 +7,17 @@ import { useCallback, useEffect, useState } from "react";
 import type { AppSession } from "../auth/session";
 import type { Room, RoomBooking } from "../types/rooms";
 import type { SemesterOption } from "../types/timetable";
-import type { TimetableEntry } from "../types/api";
+import type { PersonSummary, Room as ApiRoom, TimetableEntry } from "../types/api";
 import {
   ApiError,
   ajaxGetFacultyTimetable,
+  ajaxGetPeople,
+  ajaxGetPersonTimetable,
+  ajaxGetVenueTimetable,
   ajaxGetRoomBookings,
   ajaxGetSemesters,
   ajaxGetTimetable,
+  type PeopleType,
 } from "./apiClient";
 import { termFromSemesterId, toRoomBookings, toRooms, toSemesterOption, toTimetableClasses, type MappedTimetable } from "./mappers";
 
@@ -150,4 +154,44 @@ export function useSemesterSelection(session: AppSession) {
   const semesterId = chosen && options.some((o) => o.id === chosen) ? chosen : options.length ? defaultSemesterId(options) : null;
   const selected = options.find((o) => o.id === semesterId) ?? null;
   return { semesters, options, semesterId, selected, setSemesterId: setChosen, defaultId: options.length ? defaultSemesterId(options) : null };
+}
+
+// ------------------------------------------------ UC10 / UC11 lookups
+
+export function usePeople(session: AppSession, type: PeopleType | null): LoadState<PersonSummary[]> {
+  return useLoader(type ? `${session.id}:people:${type}` : null, async () => (await ajaxGetPeople(type!)).data);
+}
+
+export type LookupTimetable = TimetableData & { title: string; subtitle: string; person?: PersonSummary; room?: ApiRoom };
+
+/** UC11: another person's weekly timetable for the chosen semester. */
+export function usePersonTimetable(session: AppSession, userId: string | null, semesterId: string | null): LoadState<LookupTimetable> {
+  const term = semesterId ? termFromSemesterId(semesterId) : null;
+  return useLoader(userId && term ? `${session.id}:person:${userId}:${semesterId}` : null, async () => {
+    const { data } = await ajaxGetPersonTimetable(userId!, term ?? undefined);
+    return {
+      ...toTimetableClasses(data.entries),
+      entries: data.entries,
+      person: data.person,
+      title: data.person.fullName,
+      subtitle: `${data.person.role === "Student" ? "Student" : "Lecturer"} · ${data.person.utmId}`,
+    };
+  });
+}
+
+/** UC10: the weekly timetable of one venue for the chosen semester. */
+export function useVenueTimetable(session: AppSession, roomCode: string | null, semesterId: string | null): LoadState<LookupTimetable> {
+  const term = semesterId ? termFromSemesterId(semesterId) : null;
+  return useLoader(roomCode && term ? `${session.id}:venue:${roomCode}:${semesterId}` : null, async () => {
+    const { data } = await ajaxGetVenueTimetable(roomCode!, term ?? undefined);
+    const room = data.room;
+    const type = room.roomType === "Lab" ? "Laboratory" : room.roomType;
+    return {
+      ...toTimetableClasses(data.entries),
+      entries: data.entries,
+      room,
+      title: `${room.roomCode} · ${room.roomName}`,
+      subtitle: [`Block ${room.buildingBlock}`, type, room.capacity ? `${room.capacity} seats` : null].filter(Boolean).join(" · "),
+    };
+  });
 }

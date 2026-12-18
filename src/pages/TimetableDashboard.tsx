@@ -23,6 +23,8 @@ const VIEW_LABELS: Record<ViewMode, string> = { cards: "Cards", table: "Table", 
 type TimetableDashboardProps = {
   onNavigate: (screen: NavigationItem) => void;
   onLogout: () => void;
+  /** UC10/UC11: opens the timetable lookup (lecturers, venues; students for the Administrator). */
+  onOpenLookup?: () => void;
 };
 
 const CLASH_REASON_LABELS: Record<ClashReason, string> = {
@@ -32,7 +34,7 @@ const CLASH_REASON_LABELS: Record<ClashReason, string> = {
   student: "shared students",
 };
 
-type IconName =
+export type IconName =
   | "bell"
   | "calendar"
   | "chart"
@@ -47,7 +49,7 @@ type IconName =
   | "warning"
   | "x";
 
-function Icon({ name }: { name: IconName }) {
+export function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, React.ReactNode> = {
     bell: (
       <>
@@ -128,7 +130,7 @@ function Icon({ name }: { name: IconName }) {
   );
 }
 
-function SkeletonSchedule() {
+export function SkeletonSchedule() {
   return (
     <div className="schedule-skeleton" aria-label="Loading timetable">
       {[0, 1].map((item) => (
@@ -142,7 +144,7 @@ function SkeletonSchedule() {
   );
 }
 
-function ClassCard({
+export function ClassCard({
   item,
   compact = false,
   clashing = false,
@@ -204,7 +206,7 @@ function ClassCard({
   );
 }
 
-export default function TimetableDashboard({ onNavigate, onLogout }: TimetableDashboardProps) {
+export default function TimetableDashboard({ onNavigate, onLogout, onOpenLookup }: TimetableDashboardProps) {
   const { session, principal } = useActiveSession();
   const role = principal.role;
   const { semesters: semesterState, options: semesters, semesterId, selected, setSemesterId, defaultId } =
@@ -385,7 +387,7 @@ export default function TimetableDashboard({ onNavigate, onLogout }: TimetableDa
             <span id="semester-title">Academic semester</span>
             <strong>
               {selected
-                ? `${selected.session} · Semester ${selected.semester === 1 ? "I" : "II"}`
+                ? `${selected.session} · Semester ${selected.semester}`
                 : "Loading semesters…"}
             </strong>
           </label>
@@ -429,6 +431,21 @@ export default function TimetableDashboard({ onNavigate, onLogout }: TimetableDa
             )}
           </div>
         </label>
+
+        {onOpenLookup && (
+          <button type="button" className="lookup-entry" onClick={onOpenLookup}>
+            <span>
+              <Icon name="search" />
+            </span>
+            <span>
+              <strong>Look up another timetable</strong>
+              <small>
+                {role === "admin" ? "Any lecturer, venue or student" : "Any lecturer or venue (lecture room, lab)"}
+              </small>
+            </span>
+            <span aria-hidden="true">›</span>
+          </button>
+        )}
 
         <section className="schedule-section" aria-labelledby="weekly-heading">
           <div className="section-heading">

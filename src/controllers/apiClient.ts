@@ -9,12 +9,14 @@ import type {
   ApiResponse,
   LecturerSummary,
   LoginResult,
-  Role,
+  PersonSummary,
+  PersonTimetablePayload,
   Room,
   RoomBookingsPayload,
   Semester,
   TimetableEntry,
   UserProfile,
+  VenueTimetablePayload,
 } from "../types/api";
 
 export class ApiError extends Error {
@@ -101,7 +103,6 @@ const termQuery = (term?: Term) =>
 
 /** UC01 step 4: sends the credentials; the server checks them and, for Administrators, admin access. */
 export async function ajaxAuthenticate(input: {
-  role: Role;
   utmId: string;
   password: string;
   rememberMe: boolean;
@@ -152,4 +153,23 @@ export async function ajaxGetRooms(): Promise<ApiResponse<Room[]>> {
 
 export async function ajaxGetRoomBookings(term?: Term): Promise<ApiResponse<RoomBookingsPayload>> {
   return request("GET", `/rooms/bookings${termQuery(term)}`);
+}
+
+// ------------------------------------------------ UC10 / UC11 lookups
+
+export type PeopleType = "lecturer" | "student";
+
+/** UC11 directory. Lecturers for everyone; students for the Administrator only. */
+export async function ajaxGetPeople(type: PeopleType): Promise<ApiResponse<PersonSummary[]>> {
+  return request("GET", `/lookup/people?type=${type}`);
+}
+
+/** UC11: a lecturer's (or, for the Administrator, a student's) weekly timetable. */
+export async function ajaxGetPersonTimetable(userId: string, term?: Term): Promise<ApiResponse<PersonTimetablePayload>> {
+  return request("GET", `/lookup/people/${encodeURIComponent(userId)}/timetable${termQuery(term)}`);
+}
+
+/** UC10: every class held in one venue during the term. */
+export async function ajaxGetVenueTimetable(roomCode: string, term?: Term): Promise<ApiResponse<VenueTimetablePayload>> {
+  return request("GET", `/lookup/venues/${encodeURIComponent(roomCode)}/timetable${termQuery(term)}`);
 }

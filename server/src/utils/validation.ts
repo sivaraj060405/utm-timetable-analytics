@@ -1,7 +1,7 @@
 import type { Request } from "express";
 import { HttpError } from "../middleware/errors.js";
 import type { Term } from "../repositories/timetableRepository.js";
-import { DAY_CODES, type DayCode, type Role } from "../types.js";
+import { DAY_CODES, type DayCode } from "../types.js";
 
 /** Reads a single string query parameter; repeated or nested values are rejected. */
 export function queryString(req: Request, name: string): string | undefined {
@@ -35,24 +35,7 @@ export function dayFromQuery(req: Request): DayCode | undefined {
   return normalised as DayCode;
 }
 
-/** Accepts the role names used by the login screen and by the database. */
-export function parseRole(value: unknown): Role | null {
-  if (typeof value !== "string") return null;
-  switch (value.trim().toLowerCase()) {
-    case "student":
-      return "Student";
-    case "lecturer":
-      return "Lecturer";
-    case "admin":
-    case "administrator":
-      return "Admin";
-    default:
-      return null;
-  }
-}
-
 export interface LoginBody {
-  role: Role;
   utmId: string;
   password: string;
   rememberMe: boolean;
@@ -61,11 +44,9 @@ export interface LoginBody {
 /** Server-side copy of the client's validateNonEmptyFields() check. */
 export function parseLoginBody(body: unknown): LoginBody {
   const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-  const role = parseRole(b.role);
   const utmId = typeof b.utmId === "string" ? b.utmId.trim() : "";
   const password = typeof b.password === "string" ? b.password : "";
-  if (!role) throw new HttpError(400, "VALIDATION_ERROR", "Select Student, Lecturer or Administrator.");
   if (!utmId || !password) throw new HttpError(400, "VALIDATION_ERROR", "Enter your UTM ID and password.");
   if (utmId.length > 20 || password.length > 200) throw new HttpError(400, "VALIDATION_ERROR", "UTM ID or password is too long.");
-  return { role, utmId, password, rememberMe: b.rememberMe === true };
+  return { utmId, password, rememberMe: b.rememberMe === true };
 }

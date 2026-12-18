@@ -39,9 +39,9 @@ function installFakeApi() {
     const authorised = (init?.headers as Record<string, string> | undefined)?.Authorization === `Bearer ${TOKEN}` && signedIn;
 
     if (url.pathname === "/api/auth/login" && method === "POST") {
-      const body = JSON.parse(String(init?.body)) as { utmId: string; password: string; role: string };
+      const body = JSON.parse(String(init?.body)) as { utmId: string; password: string; role?: string };
       const user = USERS[body.utmId.toUpperCase()];
-      if (!user || user.password !== body.password || user.role !== body.role)
+      if (!user || user.password !== body.password || body.role !== undefined)
         return json(401, { error: { code: "INVALID_CREDENTIALS", message: "Invalid UTM ID or password." } });
       signedIn = user;
       const { password: _password, ...profile } = user;
@@ -93,9 +93,8 @@ function renderApp() {
   );
 }
 
-async function signIn(role: "Student" | "Lecturer" | "Administrator", utmId: string, password: string, remember = false) {
+async function signIn(utmId: string, password: string, remember = false) {
   await screen.findByRole("heading", { name: "Welcome back" }, WAIT);
-  fireEvent.click(screen.getByRole("button", { name: role }));
   fireEvent.change(screen.getByLabelText("UTM ID or username"), { target: { value: utmId } });
   fireEvent.change(screen.getByLabelText("Password"), { target: { value: password } });
   if (remember) fireEvent.click(screen.getByLabelText("Remember me"));
@@ -124,6 +123,9 @@ describe("UC01 login", () => {
     expect(await screen.findByRole("heading", { name: "Welcome back" }, WAIT)).toBeTruthy();
     expect(api.calls).not.toContain("GET /api/auth/me");
     expect(screen.queryByText(/Demo Mode/)).toBeNull();
+    // The role comes from the account, so the login form has no role selector.
+    expect(screen.queryByRole("button", { name: "Student" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Administrator" })).toBeNull();
   });
 
   it("asks for both fields before contacting the server", async () => {
@@ -139,7 +141,7 @@ describe("UC01 login", () => {
   it("rejects a wrong password without signing in", async () => {
     installFakeApi();
     renderApp();
-    await signIn("Student", "A24CS0001", "wrong-password");
+    await signIn("A24CS0001", "wrong-password");
     expect(await screen.findByText("Invalid UTM ID or password.", {}, WAIT)).toBeTruthy();
     expect(window.sessionStorage.getItem(SESSION_STORAGE_KEY)).toBeNull();
   });
@@ -147,7 +149,7 @@ describe("UC01 login", () => {
   it("signs a student in to their own timetable and flags the Wednesday clash", async () => {
     installFakeApi();
     renderApp();
-    await signIn("Student", "A24CS0001", "Student@2026");
+    await signIn("A24CS0001", "Student@2026");
     expect(await screen.findByRole("heading", { name: "My Timetable" }, WAIT)).toBeTruthy();
     expect(await screen.findByText(/2-hour overlap on Wednesday/, {}, WAIT)).toBeTruthy();
     expect(mainNavigation().getByRole("button", { name: "Rooms" })).toBeTruthy();
@@ -156,7 +158,7 @@ describe("UC01 login", () => {
   it("signs a lecturer in to the teaching timetable", async () => {
     installFakeApi();
     renderApp();
-    await signIn("Lecturer", "STF1002", "Lecturer@2026");
+    await signIn("STF1002", "Lecturer@2026");
     expect(await screen.findByRole("heading", { name: "My Teaching Timetable" }, WAIT)).toBeTruthy();
   });
 });
@@ -165,7 +167,7 @@ describe("UC09 session handling", () => {
   it("remembers a session across a reload, then clears it on logout", async () => {
     installFakeApi();
     const first = renderApp();
-    await signIn("Student", "A24CS0001", "Student@2026", true);
+    await signIn("A24CS0001", "Student@2026", true);
     await screen.findByRole("heading", { name: "My Timetable" }, WAIT);
     expect(window.localStorage.getItem(SESSION_STORAGE_KEY)).toContain("A24CS0001");
     first.unmount();

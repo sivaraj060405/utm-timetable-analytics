@@ -18,6 +18,11 @@ export class RoomRepository {
     return rows.map(toRoom);
   }
 
+  async findByCode(roomCode: string): Promise<Room | undefined> {
+    const rows = await this.db.query<RoomRow>("SELECT * FROM ROOM WHERE UPPER(room_code) = UPPER($1)", [roomCode.trim()]);
+    return rows[0] ? toRoom(rows[0]) : undefined;
+  }
+
   /**
    * Weekly class bookings for every room in the term, built from TIMETABLE_SLOT.
    * Lecturer names are included only when the caller is an Administrator.
